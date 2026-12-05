@@ -13,6 +13,8 @@ import (
 	"github.com/dev-shiki/gh-repro/internal/workflow"
 )
 
+var fetchFailedLogFn = ghclient.FetchFailedLog
+
 // Options configures a reproduction analysis run.
 type Options struct {
 	RunID       int64
@@ -51,6 +53,39 @@ func Analyze(opts Options) ([]extract.Repro, error) {
 	return repros, nil
 }
 
+// GetFailedRunLog fetches ANSI-stripped, secret-redacted failed step log lines for a run ID,
+// capping each step's lines to maxLines (default 200, clamped [10, 1000]).
+func GetFailedRunLog(repo string, runID int64, maxLines int) ([]logclean.StepLog, error) {
+	if runID <= 0 {
+		return nil, fmt.Errorf("run_id must be a positive integer")
+	}
+	switch {
+	case maxLines == 0:
+		maxLines = 200
+	case maxLines < 10:
+		maxLines = 10
+	case maxLines > 1000:
+		maxLines = 1000
+	}
+
+	raw, err := fetchFailedLogFn(repo, runID)
+	if err != nil {
+		return nil, err
+	}
+
+	steps := logclean.ParseFailedLog(raw)
+	if len(steps) == 0 {
+		return nil, fmt.Errorf("no failed step lines found in log")
+	}
+
+	for i := range steps {
+		if len(steps[i].Lines) > maxLines {
+			steps[i].Lines = steps[i].Lines[len(steps[i].Lines)-maxLines:]
+		}
+	}
+	return steps, nil
+}
+
 // Execute runs the extracted command directly without shell interpolation.
 func Execute(r extract.Repro) error {
 	if r.Bin == "" {
@@ -86,7 +121,7 @@ func loadLog(opts Options) (string, error) {
 			return "", err
 		}
 	}
-	return ghclient.FetchFailedLog(opts.Repo, runID)
+	return fetchFailedLogFn(opts.Repo, runID)
 }
 
 func readGoModule(path string) string {

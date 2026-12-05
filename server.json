@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.dev-shiki/gh-repro",
+  "title": "gh-repro",
+  "description": "Extract minimal 1-line local repro commands and context from failing GitHub Actions runs.",
+  "repository": {
+    "url": "https://github.com/dev-shiki/gh-repro",
+    "source": "github"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/dev-shiki/gh-repro:0.2.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GH_TOKEN",
+          "description": "GitHub personal access token for reading Actions runs and logs",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

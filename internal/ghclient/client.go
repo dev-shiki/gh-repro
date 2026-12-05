@@ -9,7 +9,78 @@ import (
 	"strings"
 )
 
-var runURLRE = regexp.MustCompile(`/actions/runs/(\d+)`)
+var (
+	runURLRE = regexp.MustCompile(`/actions/runs/(\d+)`)
+	execGH   = runGH
+)
+
+// FailedRunSummary describes a failed GitHub Actions workflow run returned by list_failed_runs.
+type FailedRunSummary struct {
+	RunID        int64  `json:"run_id"`
+	WorkflowName string `json:"workflow_name"`
+	Title        string `json:"title"`
+	Branch       string `json:"branch"`
+	Event        string `json:"event"`
+	CreatedAt    string `json:"created_at"`
+	URL          string `json:"url"`
+}
+
+// ListFailedRuns lists recent failed GitHub Actions workflow runs for a repository.
+func ListFailedRuns(repo string, branch string, limit int) ([]FailedRunSummary, error) {
+	switch {
+	case limit == 0:
+		limit = 10
+	case limit < 1:
+		limit = 1
+	case limit > 50:
+		limit = 50
+	}
+
+	args := []string{
+		"run", "list",
+		"--status", "failure",
+		"--json", "databaseId,workflowName,displayTitle,headBranch,event,createdAt,url",
+		"-L", strconv.Itoa(limit),
+	}
+	if repo != "" {
+		args = append(args, "--repo", repo)
+	}
+	if branch != "" {
+		args = append(args, "--branch", branch)
+	}
+
+	out, err := execGH(args...)
+	if err != nil {
+		return nil, err
+	}
+
+	var raw []struct {
+		DatabaseID   int64  `json:"databaseId"`
+		WorkflowName string `json:"workflowName"`
+		DisplayTitle string `json:"displayTitle"`
+		HeadBranch   string `json:"headBranch"`
+		Event        string `json:"event"`
+		CreatedAt    string `json:"createdAt"`
+		URL          string `json:"url"`
+	}
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return nil, err
+	}
+
+	runs := make([]FailedRunSummary, 0, len(raw))
+	for _, r := range raw {
+		runs = append(runs, FailedRunSummary{
+			RunID:        r.DatabaseID,
+			WorkflowName: r.WorkflowName,
+			Title:        r.DisplayTitle,
+			Branch:       r.HeadBranch,
+			Event:        r.Event,
+			CreatedAt:    r.CreatedAt,
+			URL:          r.URL,
+		})
+	}
+	return runs, nil
+}
 
 // ResolveFailingRunID finds the latest failed workflow run ID from a PR or current HEAD commit.
 func ResolveFailingRunID(repo string, pr int) (int64, error) {
@@ -18,7 +89,7 @@ func ResolveFailingRunID(repo string, pr int) (int64, error) {
 		if repo != "" {
 			args = append(args, "-R", repo)
 		}
-		out, err := runGH(args...)
+		out, err := execGH(args...)
 		if err != nil {
 			return 0, err
 		}
@@ -43,7 +114,7 @@ func ResolveFailingRunID(repo string, pr int) (int64, error) {
 	if repo != "" {
 		args = append(args, "-R", repo)
 	}
-	out, err := runGH(args...)
+	out, err := execGH(args...)
 	if err != nil {
 		return 0, err
 	}
@@ -65,7 +136,7 @@ func FetchFailedLog(repo string, runID int64) (string, error) {
 	if repo != "" {
 		args = append(args, "-R", repo)
 	}
-	out, err := runGH(args...)
+	out, err := execGH(args...)
 	if err != nil {
 		return "", err
 	}

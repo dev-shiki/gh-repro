@@ -6,12 +6,47 @@ on:
 
 permissions:
   contents: write
+  packages: write
+  id-token: write
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: cli/gh-extension-precompile@v2
         with:
           go_version_file: go.mod
+
+      - name: Extract semantic version
+        id: meta
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/dev-shiki/gh-repro:${{ steps.meta.outputs.version }}
+            ghcr.io/dev-shiki/gh-repro:latest
+
+      - name: Publish to Official MCP Registry
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          jq --arg v "${VERSION}" '.version = $v | .packages[0].identifier = ("ghcr.io/dev-shiki/gh-repro:" + $v)' server.json > server.json.tmp
+          mv server.json.tmp server.json
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.21/mcp-publisher_linux_amd64.tar.gz" -o mcp-publisher.tar.gz
+          tar -xzf mcp-publisher.tar.gz
+          chmod +x mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

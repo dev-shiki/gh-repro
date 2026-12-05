@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dev-shiki/gh-repro/internal/app"
+	"github.com/dev-shiki/gh-repro/internal/ghclient"
 	"github.com/dev-shiki/gh-repro/internal/mcp"
 )
 
@@ -21,19 +22,16 @@ func main() {
 	asJSON := flag.Bool("json", false, "Emit JSON output")
 	execRun := flag.Bool("run", false, "Execute the first extracted reproduction command locally")
 	mcpMode := flag.Bool("mcp", false, "Run as a stdio MCP server")
+	showVersion := flag.Bool("version", false, "Print gh-repro version and exit")
 	flag.Parse()
 
+	if *showVersion {
+		fmt.Printf("gh-repro %s\n", mcp.ServerVersion)
+		return
+	}
+
 	if *mcpMode {
-		err := mcp.ServeStdio(os.Stdin, os.Stdout, func(args map[string]any) (any, error) {
-			opts := app.Options{
-				RunID:       int64From(args["run_id"]),
-				PR:          int(int64From(args["pr"])),
-				Repo:        strFrom(args["repo"]),
-				LogFile:     strFrom(args["log_file"]),
-				WorkflowDir: strFrom(args["workflow_dir"]),
-			}
-			return app.Analyze(opts)
-		})
+		err := mcp.ServeStdio(os.Stdin, os.Stdout, dispatchMCPTool)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "mcp error: %v\n", err)
 			os.Exit(1)
@@ -80,11 +78,55 @@ func main() {
 	}
 }
 
-func int64From(v any) int64 {
-	if f, ok := v.(float64); ok {
-		return int64(f)
+func dispatchMCPTool(name string, args map[string]any) (any, error) {
+	switch name {
+	case "reproduce_ci_failure":
+		opts := app.Options{
+			RunID:       int64From(args["run_id"]),
+			PR:          int(int64From(args["pr"])),
+			Repo:        strFrom(args["repo"]),
+			LogFile:     strFrom(args["log_file"]),
+			WorkflowDir: strFrom(args["workflow_dir"]),
+		}
+		return app.Analyze(opts)
+	case "list_failed_runs":
+		limit := 10
+		if args != nil {
+			if _, ok := args["limit"]; ok {
+				limit = int(int64From(args["limit"]))
+				if limit < 1 {
+					limit = 1
+				}
+			}
+		}
+		return ghclient.ListFailedRuns(strFrom(args["repo"]), strFrom(args["branch"]), limit)
+	case "get_failed_run_log":
+		maxLines := 200
+		if args != nil {
+			if _, ok := args["max_lines"]; ok {
+				maxLines = int(int64From(args["max_lines"]))
+				if maxLines < 10 {
+					maxLines = 10
+				}
+			}
+		}
+		return app.GetFailedRunLog(strFrom(args["repo"]), int64From(args["run_id"]), maxLines)
+	default:
+		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
-	return 0
+}
+
+func int64From(v any) int64 {
+	switch n := v.(type) {
+	case float64:
+		return int64(n)
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	default:
+		return 0
+	}
 }
 
 func strFrom(v any) string {
